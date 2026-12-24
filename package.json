@@ -1,0 +1,14 @@
+{
+  "name": "opencode-swarm-board",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./gui-experimental": "./gui/plugin.toml" },
+  "files": ["src", "gui"],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.gui.json",
+    "test": "bun test"
+  },
+  "dependencies": { "@opencode/plugin": "2.6.3" },
+  "devDependencies": { "@types/node": "^26.6.12", "effect": "4", "typescript": "5" }
+}

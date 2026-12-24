@@ -1,0 +1,13 @@
+{
+  "title": "蜂群", "description": "任务、工蜂和公告板", "toggle": "打开或关闭蜂群面板",
+  "tasks": "任务", "workers": "工蜂", "board": "公告板", "stop": "停止", "send": "发送",
+  "steps": "{{n}}/{{max}} 步", "pill": "蜂群 {{done}}/{{total}}",
+  "state.running": "进行中", "state.stopped": "已停止", "state.finished": "已完成",
+  "task.open": "待领取", "task.waiting": "等待前置任务", "task.claimed": "进行中", "task.done": "完成", "task.failed": "失败",
+  "worker.busy": "工作中", "worker.idle": "空闲", "worker.succeeded": "已结束", "worker.failed": "出错", "worker.interrupted": "已中断",
+  "kind.fact": "事实", "kind.decision": "决定", "kind.request": "请求", "kind.blocker": "阻塞", "kind.done": "完成",
+  "deps": "依赖 {{ids}}", "result": "结果", "evidence": "证据", "files": "文件",
+  "everyone": "所有工蜂", "placeholder": "给蜂群发条消息…", "noPosts": "还没有帖子",
+  "emptyTitle": "这个会话还没有蜂群", "emptyText": "让 agent 为能拆成独立任务的工作开一个蜂群，任务、工蜂和帖子会显示在这里。",
+  "loadFailed": "读取公告板失败。请确认当前服务器启用了蜂群插件。", "retry": "重试", "requestFailed": "请求失败"
+}
