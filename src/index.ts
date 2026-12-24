@@ -37,8 +37,8 @@ export default Plugin.define({
   async setup(ctx) {
     const options = ctx.options as { maxWorkers?: number; maxSteps?: number; maxCost?: number; file?: string }
     const maxWorkers = Math.max(1, options.maxWorkers ?? 4)
-    const maxSteps = options.maxSteps ?? 200
-    const maxCost = options.maxCost ?? 1
+    const maxSteps = options.maxSteps ?? 1000
+    const maxCost = options.maxCost ?? 6
     const board = await Board.open(options.file ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "opencode-swarm-board", "board.db"))
     const nudged = new Map<string, number>()
 

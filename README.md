@@ -27,14 +27,14 @@ git clone git@github.com:LeXwDeX/opencode-swarm-board.git ~/.config/opencode/plu
 要改默认值时，把仓库克隆到全局插件目录**以外**的位置，再在 `opencode.json` 里写明路径和选项，避免同一个插件加载两次：
 
 ```json
-{ "plugins": [{ "package": "/absolute/path/to/swarm", "options": { "maxWorkers": 4, "maxSteps": 200, "maxCost": 1 } }] }
+{ "plugins": [{ "package": "/absolute/path/to/swarm", "options": { "maxWorkers": 4, "maxSteps": 1000, "maxCost": 6 } }] }
 ```
 
 | 选项 | 默认 | 含义 |
 | --- | --- | --- |
 | `maxWorkers` | 4 | 每个蜂群最多几只工蜂 |
-| `maxSteps` | 200 | 所有工蜂的总步数上限，超过就停 |
-| `maxCost` | 1 | 所有工蜂的总费用上限（美元），按模型配置里的单价算；没有单价的模型只受步数限制 |
+| `maxSteps` | 1000 | 所有工蜂的总步数上限，超过就停 |
+| `maxCost` | 6 | 所有工蜂的总费用上限（美元），按模型配置里的单价算；没有单价的模型只受步数限制 |
 
 ## 结构
 
