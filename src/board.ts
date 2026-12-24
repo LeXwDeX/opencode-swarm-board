@@ -8,7 +8,7 @@ export interface TaskInput { title: string; detail: string; deps?: number[]; fil
 export interface Task { id: number; title: string; detail: string; deps: number[]; files: string[]; state: TaskState; owner: string | null; result: string | null; evidence: string | null; updated: number }
 export interface Post { seq: number; author: string; kind: Kind; to: string | null; text: string; created: number }
 export interface Worker { session: string; name: string; steps: number }
-export interface Swarm { id: string; goal: string; state: "running" | "stopped" | "finished"; maxSteps: number; maxCost: number; created: number }
+export interface Swarm { id: string; goal: string; state: "running" | "stopped" | "finished"; maxSteps: number; maxCost: number; baseCost: number; created: number }
 
 type Row = Record<string, unknown>
 interface Db { exec(sql: string): unknown; prepare(sql: string): { get(...p: unknown[]): unknown; all(...p: unknown[]): unknown[]; run(...p: unknown[]): unknown } }
@@ -47,6 +47,9 @@ export class Board {
     db.exec("PRAGMA busy_timeout = 5000")
     db.exec("PRAGMA journal_mode = WAL")
     db.exec(SCHEMA)
+    // 旧版本建的库没有这一列
+    const columns = db.prepare("PRAGMA table_info(swarm)").all() as { name: string }[]
+    if (!columns.some((c) => c.name === "base_cost")) db.exec("ALTER TABLE swarm ADD COLUMN base_cost REAL NOT NULL DEFAULT 0")
     return new Board(db)
   }
 
@@ -62,25 +65,32 @@ export class Board {
     }
   }
 
-  start(input: { id: string; goal: string; tasks: TaskInput[]; maxSteps: number; maxCost: number }) {
+  // 运行中再调用是追加任务；停止或完成后再调用是新一轮：上限重新计算，没做完的旧任务清掉。
+  // spent 是工蜂到目前为止的累计费用，作为新一轮的起点。
+  start(input: { id: string; goal: string; tasks: TaskInput[]; maxSteps: number; maxCost: number; spent?: number }) {
     return this.tx(() => {
       const now = Date.now()
+      const old = this.swarm(input.id)
+      const fresh = !!old && old.state !== "running"
       const last = this.db.prepare("SELECT COALESCE(MAX(id), 0) n FROM task WHERE swarm = ?").get(input.id) as { n: number }
+      const dropped = new Set(fresh ? this.tasks(input.id).filter((t) => t.state === "open" || t.state === "claimed").map((t) => t.id) : [])
+      for (const id of dropped) this.db.prepare("DELETE FROM task WHERE swarm = ? AND id = ?").run(input.id, id)
+      if (fresh) this.db.prepare("UPDATE member SET steps = 0 WHERE swarm = ?").run(input.id)
       input.tasks.forEach((t, i) => {
         const id = last.n + i + 1
-        const bad = (t.deps ?? []).filter((d) => !Number.isInteger(d) || d < 1 || d >= id)
-        if (bad.length) throw new Error(`任务 ${id} 的 deps 只能指向编号更小的任务，不能是 ${bad.join(", ")}`)
+        const bad = (t.deps ?? []).filter((d) => !Number.isInteger(d) || d < 1 || d >= id || dropped.has(d))
+        if (bad.length) throw new Error(`任务 ${id} 的 deps 只能指向编号更小、没被清掉的任务，不能是 ${bad.join(", ")}`)
         this.db.prepare("INSERT INTO task VALUES (?,?,?,?,?,?,'open',NULL,NULL,NULL,?)")
           .run(input.id, id, t.title, t.detail, JSON.stringify(t.deps ?? []), JSON.stringify(t.files ?? []), now)
       })
-      this.db.prepare(`INSERT INTO swarm VALUES (?,?,'running',?,?,?) ON CONFLICT(id) DO UPDATE SET goal = excluded.goal, state = 'running', max_steps = excluded.max_steps, max_cost = excluded.max_cost`)
-        .run(input.id, input.goal, input.maxSteps, input.maxCost, now)
+      this.db.prepare(`INSERT INTO swarm (id, goal, state, max_steps, max_cost, created, base_cost) VALUES (?,?,'running',?,?,?,?) ON CONFLICT(id) DO UPDATE SET goal = excluded.goal, state = 'running', max_steps = excluded.max_steps, max_cost = excluded.max_cost, base_cost = excluded.base_cost`)
+        .run(input.id, input.goal, input.maxSteps, input.maxCost, now, fresh ? input.spent ?? 0 : old?.baseCost ?? 0)
     })
   }
 
   swarm(id: string): Swarm | undefined {
     const r = this.db.prepare("SELECT * FROM swarm WHERE id = ?").get(id) as Row | null | undefined
-    return r ? { id, goal: r.goal as string, state: r.state as Swarm["state"], maxSteps: r.max_steps as number, maxCost: r.max_cost as number, created: r.created as number } : undefined
+    return r ? { id, goal: r.goal as string, state: r.state as Swarm["state"], maxSteps: r.max_steps as number, maxCost: r.max_cost as number, baseCost: r.base_cost as number, created: r.created as number } : undefined
   }
 
   setState(id: string, state: Swarm["state"]) { this.db.prepare("UPDATE swarm SET state = ? WHERE id = ?").run(state, id) }

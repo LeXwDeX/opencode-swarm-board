@@ -36,6 +36,8 @@ git clone git@github.com:LeXwDeX/opencode-swarm-board.git ~/.config/opencode/plu
 | `maxSteps` | 1000 | 所有工蜂的总步数上限，超过就停 |
 | `maxCost` | 6 | 所有工蜂的总费用上限（美元），按模型配置里的单价算；没有单价的模型只受步数限制 |
 
+上限按轮计算：蜂群停止或完成后，在同一会话再开就是新一轮，步数和费用重新算，没做完的旧任务会清掉，由主 agent 重新列出。
+
 ## 结构
 
 | 文件 | 作用 |

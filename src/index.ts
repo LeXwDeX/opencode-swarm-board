@@ -75,7 +75,7 @@ export default Plugin.define({
         const busy = !!s?.time.busy && (!s.time.idle || Number(s.time.busy) > Number(s.time.idle))
         return { ...w, cost: Number(s?.cost ?? 0), status: busy ? "busy" : (s?.outcome ?? "idle") }
       }))
-      return { ...swarm, workers, tasks: board.tasks(swarm.id), posts: board.posts(swarm.id, 100), steps: workers.reduce((n, w) => n + w.steps, 0), cost: workers.reduce((n, w) => n + w.cost, 0) }
+      return { ...swarm, workers, tasks: board.tasks(swarm.id), posts: board.posts(swarm.id, 100), steps: workers.reduce((n, w) => n + w.steps, 0), cost: Math.max(0, workers.reduce((n, w) => n + w.cost, 0) - swarm.baseCost) }
     }
 
     async function stop(swarm: string, why: string) {
@@ -117,7 +117,7 @@ export default Plugin.define({
     await ctx.tool.transform((e) => {
       e.add({
         name: "swarm_start", options: { codemode: false },
-        description: `Start a swarm: parallel worker agents that claim tasks from a shared board and post findings to each other. Use only when the user asks for a swarm, or the work splits into several independent tasks. Calling it again adds tasks (numbering continues). Tasks are numbered from 1 in order; deps lists earlier task numbers. files lists the paths a task may write; tasks with overlapping files never run together. At most ${maxWorkers} workers. After it returns, end your turn; you are notified as workers finish. Then check the results yourself before reporting.`,
+        description: `Start a swarm: parallel worker agents that claim tasks from a shared board and post findings to each other. Use only when the user asks for a swarm, or the work splits into several independent tasks. Calling it again while it runs adds tasks (numbering continues). Calling it after it stopped or finished begins a new round: limits restart and unfinished old tasks are dropped, so list again every task still to do. Tasks are numbered from 1 in order; deps lists earlier task numbers. files lists the paths a task may write; tasks with overlapping files never run together. At most ${maxWorkers} workers. After it returns, end your turn; you are notified as workers finish. Then check the results yourself before reporting.`,
         input: obj({
           goal: str("Overall goal in one short sentence; every worker sees it"),
           tasks: { type: "array", minItems: 1, maxItems: 40, items: obj({ title: str("Short title"), detail: str("Self-contained instructions and acceptance criteria"), deps: { type: "array", items: { type: "integer" }, description: "Numbers of the tasks that must finish first; [] if none. A dependency mentioned only in detail is not enforced" }, files: { type: "array", items: { type: "string" }, description: "Files or directories it may write; [] if it writes none" } }, ["title", "detail", "deps", "files"]) },
@@ -128,7 +128,8 @@ export default Plugin.define({
           const lead = await ctx.session.get({ sessionID: c.sessionID })
           if (lead.parentID) throw new Error("子 agent 不能再开蜂群")
           const id = c.sessionID as string
-          board.start({ id, goal: input.goal, tasks: input.tasks, maxSteps, maxCost })
+          const spent = await costOf(board.workers(id).map((w) => w.session))
+          board.start({ id, goal: input.goal, tasks: input.tasks, maxSteps, maxCost, spent })
           board.join(id, id, LEAD)
           const agent = (await ctx.agent.list()).data.find((a) => a.id === c.agent)
           const existing = board.workers(id)
@@ -240,7 +241,7 @@ export default Plugin.define({
       if (!m || !swarm) return
       if (m.session !== m.swarm && swarm.state === "running") {
         const steps = board.step(ev.sessionID)
-        const cost = await costOf(board.workers(m.swarm).map((w) => w.session))
+        const cost = (await costOf(board.workers(m.swarm).map((w) => w.session))) - swarm.baseCost
         // 不能在钩子里等自己被打断，所以不 await
         if (steps > swarm.maxSteps) return void stop(m.swarm, `已达到步数上限 ${swarm.maxSteps}`)
         if (cost > swarm.maxCost) return void stop(m.swarm, `已达到费用上限 $${swarm.maxCost}`)
