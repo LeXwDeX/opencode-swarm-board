@@ -5,8 +5,9 @@
   "state.running": "Running", "state.stopped": "Stopped", "state.finished": "Finished",
   "task.open": "Open", "task.waiting": "Waiting", "task.claimed": "In progress", "task.done": "Done", "task.failed": "Failed",
   "worker.busy": "Working", "worker.idle": "Idle", "worker.succeeded": "Finished", "worker.failed": "Failed", "worker.interrupted": "Interrupted",
-  "kind.fact": "Fact", "kind.decision": "Decision", "kind.request": "Request", "kind.blocker": "Blocker", "kind.done": "Done",
+  "kind.fact": "Fact", "kind.decision": "Decision", "kind.request": "Request", "kind.blocker": "Blocker", "kind.proposal": "Proposal", "kind.done": "Done",
   "deps": "after {{ids}}", "result": "Result", "evidence": "Evidence", "files": "Files",
+  "notice": "Notice", "noNotice": "No notice yet", "toNotice": "Add to notice",
   "everyone": "Everyone", "placeholder": "Tell the swarm something…", "noPosts": "No posts yet",
   "emptyTitle": "No swarm in this session", "emptyText": "Ask the agent to start a swarm for work that splits into independent tasks. Its tasks, workers and posts appear here.",
   "loadFailed": "Couldn't read the board. Check that the swarm plugin is enabled on this server.", "retry": "Retry", "requestFailed": "Request failed"

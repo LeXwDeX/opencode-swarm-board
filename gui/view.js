@@ -1,4 +1,4 @@
-// 面板的画面：顶部概览，中间是任务、工蜂、公告板，底部发消息。只用宿主自带的 ui.* 组件和语义色。
+// 面板的画面：顶部概览，中间是公告、任务、工蜂、公告板，底部发消息。只用宿主自带的 ui.* 组件和语义色。
 const ui = require("@opencode/ui");
 
 const LABEL = Object.freeze({ size: 12, lineHeight: 16, color: "text-weaker" });
@@ -6,9 +6,12 @@ const BODY = Object.freeze({ size: 13, lineHeight: 19, color: "text-base" });
 const TASK_COLOR = { open: "text-weaker", waiting: "text-weaker", claimed: "text-interactive", done: "status-success", failed: "status-danger" };
 const STATE_COLOR = { running: "text-interactive", finished: "status-success", stopped: "status-warning" };
 const WORKER_COLOR = { busy: "text-interactive", failed: "status-danger", interrupted: "status-warning" };
-const KIND_COLOR = { blocker: "status-danger", request: "status-warning", decision: "text-interactive", done: "status-success" };
+const KIND_COLOR = { blocker: "status-danger", request: "status-warning", decision: "text-interactive", proposal: "status-info", done: "status-success" };
 
-const view_ = {};
+// 收件人下拉里“写入公告”的值；工蜂名字不会以冒号开头
+const NOTICE = ":notice";
+
+const view_ = { NOTICE };
 
 function section(title, count, children) {
     return ui.col({ key: `section-${title}`, w: "full", gap: 6 }, [
@@ -118,6 +121,9 @@ view_.panel = function (env, view, props, entry, version) {
             ui.col({ key: "head", w: "full", px: 16, py: 12, gap: 6, shrink: false }, head),
             ui.divider({ color: "border-weak" }),
             ui.col({ key: "body", w: "full", grow: 1, minH: 0, shrink: true, scrollY: true, py: 12, gap: 16 }, [
+                section(T("notice"), b.noticeVersion ? `v${b.noticeVersion}` : "", [
+                    b.notice ? ui.text(b.notice, BODY, { px: 8, wrap: true, selectable: true, dir: "auto" }) : ui.text(T("noNotice"), LABEL, { px: 8 }),
+                ]),
                 section(T("tasks"), b.tasks.length, b.tasks.map((t) => taskRow(env, sid, t, done))),
                 section(T("workers"), b.workers.length, b.workers.map((w) => workerRow(env, w, b.tasks))),
                 section(T("board"), posts.length, posts.length ? posts.map((p) => postRow(env, p)) : [ui.text(T("noPosts"), LABEL, { px: 8 })]),
@@ -129,7 +135,7 @@ view_.panel = function (env, view, props, entry, version) {
                 ui.col({ key: "compose", w: "full", px: 12, py: 10, gap: 8, shrink: false }, [
                     ui.field({ key: "swarm-message", editor: env.editor, placeholder: T("placeholder"), label: T("placeholder"), w: "full", onSubmit: () => env.send(sid) }),
                     ui.row({ w: "full", align: "center", gap: 8 }, [
-                        ui.select({ key: "swarm-to", value: env.to(), options: [{ value: "", label: T("everyone") }, ...b.workers.map((w) => ({ value: w.name, label: w.name }))], onChange: (e) => env.setTo(e.value || "") }),
+                        ui.select({ key: "swarm-to", value: env.to(), options: [{ value: "", label: T("everyone") }, ...b.workers.map((w) => ({ value: w.name, label: w.name })), { value: NOTICE, label: T("toNotice") }], onChange: (e) => env.setTo(e.value || "") }),
                         ui.spacer(),
                         ui.button({ text: T("send"), size: "small", variant: "primary", disabled: !env.editor.Text().trim(), onPress: () => env.send(sid) }),
                     ]),

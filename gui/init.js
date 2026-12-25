@@ -3,6 +3,7 @@ const plugin = require("@opencode/plugin");
 const view_ = require("./view");
 
 const RPC = "swarm-board";
+const NOTICE = view_.NOTICE;
 
 module.exports = plugin.defineWindow((ctx) => {
     const { Server, Sessions, Layout, Toast, Tabs, I18n } = ctx.services;
@@ -70,13 +71,26 @@ module.exports = plugin.defineWindow((ctx) => {
 
     async function act(sessionId, method, input) {
         try {
-            await call(sessionId, method, input);
+            const out = await call(sessionId, method, input);
+            if (out && out.ok === false) throw new Error(out.error || "");
             load(sessionId);
             return true;
         } catch (err) {
             Toast.Error(I18n.T("requestFailed"), String((err && err.message) || ""));
             return false;
         }
+    }
+
+    // 公告只能整篇替换，先读最新全文再接上新行，免得盖掉主 agent 刚写的内容
+    async function append(sessionId, text) {
+        let board;
+        try {
+            board = (await call(sessionId, "snapshot")).board;
+        } catch (err) {
+            Toast.Error(I18n.T("requestFailed"), String((err && err.message) || ""));
+            return false;
+        }
+        return act(sessionId, "notice", { text: board && board.notice ? `${board.notice}\n${text}` : text });
     }
 
     Server.OnEvent(`rpc.${RPC}.changed`).Connect((event) => {
@@ -118,7 +132,9 @@ module.exports = plugin.defineWindow((ctx) => {
         stop: (sessionId) => act(sessionId, "stop"),
         async send(sessionId) {
             const text = editor.Text().trim();
-            if (text && (await act(sessionId, "post", to ? { text, to } : { text }))) editor.SetText("");
+            if (!text) return;
+            const sent = to === NOTICE ? await append(sessionId, text) : await act(sessionId, "post", to ? { text, to } : { text });
+            if (sent) editor.SetText("");
         },
     };
 
