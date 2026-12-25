@@ -81,18 +81,6 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
-    // 公告只能整篇替换，先读最新全文再接上新行，免得盖掉主 agent 刚写的内容
-    async function append(sessionId, text) {
-        let board;
-        try {
-            board = (await call(sessionId, "snapshot")).board;
-        } catch (err) {
-            Toast.Error(I18n.T("requestFailed"), String((err && err.message) || ""));
-            return false;
-        }
-        return act(sessionId, "notice", { text: board && board.notice ? `${board.notice}\n${text}` : text });
-    }
-
     Server.OnEvent(`rpc.${RPC}.changed`).Connect((event) => {
         const data = (event.data && event.data.data) || event.data || {};
         const s = Sessions.Routed();
@@ -133,7 +121,7 @@ module.exports = plugin.defineWindow((ctx) => {
         async send(sessionId) {
             const text = editor.Text().trim();
             if (!text) return;
-            const sent = to === NOTICE ? await append(sessionId, text) : await act(sessionId, "post", to ? { text, to } : { text });
+            const sent = to === NOTICE ? await act(sessionId, "notice", { text }) : await act(sessionId, "post", to ? { text, to } : { text });
             if (sent) editor.SetText("");
         },
     };

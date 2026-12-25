@@ -179,6 +179,26 @@ test("公告每个版本只推一次，压缩后重推", async () => {
   expect(board.swarm("s")).toMatchObject({ noticeVersion: 3 })
 })
 
+test("压缩后公告被清空，看过的工蜂仍会知道它作废", async () => {
+  const { board } = await setup([t("one")])
+  board.setNotice("s", "用 tab")
+  board.takeNotice("A")
+  board.forgetNotice("A")
+  board.forgetNotice("B") // 从没看过公告的不受影响
+  board.setNotice("s", "")
+  expect([board.takeNotice("A"), board.takeNotice("A"), board.takeNotice("B")]).toEqual([{ version: 2, text: "" }, undefined, undefined])
+})
+
+test("追加公告接在最新全文后面，超长时不改原文", async () => {
+  const { board, file } = await setup([t("one")])
+  const other = await Board.open(file)
+  expect(board.appendNotice("s", "甲")).toBe("甲")
+  other.setNotice("s", "乙")
+  expect(board.appendNotice("s", "丙")).toBe("乙\n丙")
+  expect(() => board.appendNotice("s", "字".repeat(4000))).toThrow("4000")
+  expect(board.swarm("s")).toMatchObject({ notice: "乙\n丙", noticeVersion: 3 })
+})
+
 test("追加任务时空公告不改原文，新一轮用新的替换，空串即清空", async () => {
   const { board } = await setup([t("one")])
   const start = (notice: string) => board.start({ id: "s", goal: "g", notice, tasks: [t("x")], maxSteps: 10, maxCost: 1 })
@@ -211,6 +231,42 @@ test("事实只推给同组和主管，all 和用户的帖子给全体，完成�
   expect(read("C")).toEqual(["全体", "用户说", "点名"])
   expect(read("s")).toEqual(["同组", "全体", "完成", "用户说"])
   expect(board.posts("s", 100).length).toBe(5) // 没推送的也留在公告板上
+})
+
+test("新一轮不补上一轮的事实", async () => {
+  const { board } = await setup([t("a", { group: "甲" })])
+  const again = () => board.start({ id: "s", goal: "g", tasks: [t("x", { group: "甲" }), t("y", { group: "甲" })], maxSteps: 10, maxCost: 1 })
+  board.claim("s", "A")
+  board.post("s", "A", "fact", "旧", undefined, "group")
+  board.unread("B", 10)
+  board.unread("C", 10)
+  board.setState("s", "stopped")
+  again()
+  expect(board.claim("s", "B").news).toEqual([])
+  board.post("s", "B", "fact", "新", undefined, "group")
+  board.unread("C", 10)
+  expect(board.claim("s", "C").news?.map((p) => p.text)).toEqual(["新"])
+})
+
+test("新一轮的工蜂不再收到上一轮的停止消息，主管照常收到", async () => {
+  const { board } = await setup([t("one")])
+  board.setState("s", "stopped")
+  board.post("s", "系统", "decision", "用户停止了蜂群")
+  board.start({ id: "s", goal: "g", tasks: [t("x")], maxSteps: 10, maxCost: 1 })
+  expect(board.unread("A", 10).posts).toEqual([])
+  expect(board.unread("s", 10).posts.map((p) => p.text)).toEqual(["用户停止了蜂群"])
+  board.post("s", "用户", "request", "新消息")
+  expect(board.unread("A", 10).posts.map((p) => p.text)).toEqual(["新消息"])
+})
+
+test("用户改过公告而主管还没读到时能发现，读过就不再算", async () => {
+  const { board } = await setup([t("one")])
+  board.post("s", "用户", "request", "普通消息", "主管")
+  expect(board.undecided("s", "用户")).toBe(false)
+  board.post("s", "用户", "decision", "我改了公告", "主管")
+  expect([board.undecided("s", "用户"), board.undecided("A", "用户")]).toEqual([true, false])
+  board.unread("s", 10)
+  expect(board.undecided("s", "用户")).toBe(false)
 })
 
 test("换组认领时补上新组最近 5 条事实，不含自己的、还会推送的", async () => {

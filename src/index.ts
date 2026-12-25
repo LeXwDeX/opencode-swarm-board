@@ -71,10 +71,11 @@ export default Plugin.define({
       notice: async (input) => {
         const { sessionID, text } = input as { sessionID: string; text: string }
         const swarm = board.member(sessionID)?.swarm
-        if (!swarm) return { ok: false }
-        try { board.setNotice(swarm, text.trim()) } catch (error) { return { ok: false, error: (error as Error).message } }
+        if (!swarm || !text.trim()) return { ok: false }
+        let full: string
+        try { full = board.appendNotice(swarm, text.trim()) } catch (error) { return { ok: false, error: (error as Error).message } }
         // 让主管知道，免得它之后整篇替换时盖掉用户的修改
-        board.post(swarm, USER, "decision", `我改了公告，以后更新时保留这些内容。现在的全文：\n${text.trim() || "（已清空）"}`, LEAD)
+        board.post(swarm, USER, "decision", `我改了公告，以后更新时保留这些内容。现在的全文：\n${full}`, LEAD)
         changed(swarm)
         return { ok: true }
       },
@@ -96,15 +97,23 @@ export default Plugin.define({
     const closing = new AbortController()
     void (async () => {
       const types = ["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"] as const
-      for await (const e of ctx.event.subscribe({ types, signal: closing.signal })) {
-        const id = e.data.sessionID as string
-        if (!status.has(id)) continue
-        const now = e.type.slice("session.execution.".length)
-        status.set(id, now === "started" ? "busy" : now)
-        const swarm = board.member(id)?.swarm
-        if (swarm) changed(swarm)
+      while (!closing.signal.aborted) {
+        try {
+          for await (const e of ctx.event.subscribe({ types, signal: closing.signal })) {
+            const id = e.data.sessionID as string
+            if (!status.has(id)) continue
+            const now = e.type.slice("session.execution.".length)
+            status.set(id, now === "started" ? "busy" : now)
+            const swarm = board.member(id)?.swarm
+            if (swarm) changed(swarm)
+          }
+        } catch {}
+        if (closing.signal.aborted) return
+        // 事件流断了就重新订阅。断开期间的事件已经漏掉，记下的状态不再可信
+        status.clear()
+        await new Promise((r) => setTimeout(r, 1000))
       }
-    })().catch(() => {})
+    })()
 
     // 只有本进程没活动过的会话才查记录，查一次就记住。记录写着忙说明是上次进程中断留下的。
     async function statusOf(session: string) {
@@ -129,12 +138,17 @@ export default Plugin.define({
       board.setState(swarm, "stopped")
       board.post(swarm, "系统", "decision", why)
       waiters.wake(swarm)
-      await pool(PARALLEL, board.workers(swarm), async (w) => {
+      const workers = board.workers(swarm)
+      // 停止后没人能再认领，所以先放回任务。打断要等，期间可能已经重开，那时不能再动新一轮的认领和状态
+      for (const w of workers) board.release(swarm, w.name)
+      const stopped = () => board.swarm(swarm)?.state === "stopped"
+      await pool(PARALLEL, workers, async (w) => {
+        if (!stopped()) return
         await ctx.session.interrupt({ sessionID: w.session }).catch(() => {})
-        if (status.get(w.session) === "busy") status.set(w.session, "interrupted")
-        board.release(swarm, w.name)
+        if (stopped() && status.get(w.session) === "busy") status.set(w.session, "interrupted")
       })
       changed(swarm)
+      if (!stopped()) return
       await ctx.session.synthetic({ sessionID: swarm, text: `<swarm-stopped>${why}。向用户说明已完成和未完成的任务，不要自行重启。</swarm-stopped>` }).catch(() => {})
     }
 
@@ -165,6 +179,11 @@ export default Plugin.define({
       return { m, swarm }
     }
 
+    // 整篇替换前确认主管已读到用户最近一次改动，否则会盖掉它；下一步读到之后就能重试
+    const mergeable = (sessionID: string) => {
+      if (board.undecided(sessionID, USER)) throw new Error("用户刚改了公告，你还没看到。全文会在 <board-update> 里送达，合并后再调用一次")
+    }
+
     await ctx.tool.transform((e) => {
       e.add({
         name: "swarm_start", options: { codemode: false },
@@ -180,6 +199,7 @@ export default Plugin.define({
           const lead = await ctx.session.get({ sessionID: c.sessionID })
           if (lead.parentID) throw new Error("子 agent 不能再开蜂群")
           const id = c.sessionID as string
+          if (input.notice.trim() && board.swarm(id)?.state === "running") mergeable(id)
           // 中断和出错的最后一步没有结算过，先记到上一轮，免得算进新一轮
           if (board.swarm(id)?.state !== "running") await pool(PARALLEL, board.workers(id), async (w) => board.settle(w.session, await costOf(w.session)))
           board.start({ id, goal: input.goal, notice: input.notice.trim(), tasks: input.tasks, maxSteps, maxCost })
@@ -224,6 +244,8 @@ export default Plugin.define({
             const wait = waiters.arm(m.swarm, Math.min(RECHECK, Math.max(0, until - Date.now())), c.signal)
             try {
               running(c.sessionID)
+              // 调用已中止就不能再认领，否则结果没人收，任务会一直占到租约过期
+              if (c.signal.aborted) return { content: "等待已中止。" }
               const got = board.claim(m.swarm, m.name, (raw as { task?: number }).task)
               if (got.task) {
                 changed(m.swarm)
@@ -237,7 +259,7 @@ export default Plugin.define({
               }
               if (got.reason === "none") return { content: "没有可领的任务了。用一两句话总结你做的事，然后结束。" }
               if (board.called(c.sessionID)) return { content: "还没有就绪的任务，但有点名给你的消息。先处理消息，再调用 swarm_claim。" }
-              if (c.signal.aborted || Date.now() >= until) return { content: "还没有就绪的任务。再调用一次 swarm_claim 继续等。" }
+              if (Date.now() >= until) return { content: "还没有就绪的任务。再调用一次 swarm_claim 继续等。" }
               await wait.woken
             } finally { wait.cancel() }
           }
@@ -286,6 +308,7 @@ export default Plugin.define({
         execute: async (raw, c) => {
           const { m } = running(c.sessionID)
           if (m.session !== m.swarm) throw new Error(`只有${LEAD}能改公告。用 swarm_post 发 proposal`)
+          mergeable(c.sessionID)
           board.setNotice(m.swarm, (raw as { text: string }).text.trim())
           changed(m.swarm)
           return { content: "公告已更新，工蜂会在下一步收到" }

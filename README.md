@@ -25,7 +25,7 @@ git clone git@github.com:LeXwDeX/opencode-swarm-board.git ~/.config/opencode/plu
 
 ### 公告
 
-- 主 agent 开蜂群时写公告，中途用 `swarm_notice` 整篇替换；用户在面板底部的收件人里选「写入公告」，输入内容会追加为新的一行。正文最多 4000 字。
+- 主 agent 开蜂群时写公告，中途用 `swarm_notice` 整篇替换；用户在面板底部的收件人里选「写入公告」，输入内容会追加为新的一行。用户的改动主 agent 还没读到时，它的整篇替换会被拒绝，读到后合并再改。正文最多 4000 字。
 - 每次改动版本加一。工蜂在下一步之前收到一次全文，会话压缩后会重新收到。
 - 工蜂想定或改约定时发 `proposal`，由主 agent 决定是否写进公告。
 - 新一轮用新的公告替换旧的。

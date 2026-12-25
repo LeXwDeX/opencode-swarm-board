@@ -28,9 +28,9 @@ CREATE INDEX IF NOT EXISTS member_swarm ON member (swarm, name);
 `
 
 // 建表之后陆续加的列。新库和旧库都从这里补，保证两边结构一致。
-// base_cost 已不用；cost_seen 为 NULL 表示还没观察过，第一次只作基线；scope 见 post()。
+// base_cost 已不用；cost_seen 为 NULL 表示还没观察过，第一次只作基线；scope 见 post()；since 是本轮开始前最后一条帖子的编号。
 const COLUMNS = {
-  swarm: { base_cost: "REAL NOT NULL DEFAULT 0", steps: "INTEGER NOT NULL DEFAULT 0", cost: "REAL NOT NULL DEFAULT 0", notice: "TEXT NOT NULL DEFAULT ''", notice_version: "INTEGER NOT NULL DEFAULT 0" },
+  swarm: { base_cost: "REAL NOT NULL DEFAULT 0", steps: "INTEGER NOT NULL DEFAULT 0", cost: "REAL NOT NULL DEFAULT 0", notice: "TEXT NOT NULL DEFAULT ''", notice_version: "INTEGER NOT NULL DEFAULT 0", since: "INTEGER NOT NULL DEFAULT 0" },
   task: { epoch: "INTEGER NOT NULL DEFAULT 0", grp: "TEXT NOT NULL DEFAULT ''" },
   post: { scope: "TEXT" },
   member: { cost_seen: "REAL", notice_seen: "INTEGER NOT NULL DEFAULT 0", grp: "TEXT NOT NULL DEFAULT ''" },
@@ -104,8 +104,10 @@ export class Board {
       const dropped = new Set(fresh ? this.tasks(input.id).filter((t) => t.state === "open" || t.state === "claimed").map((t) => t.id) : [])
       for (const id of dropped) this.db.prepare("DELETE FROM task WHERE swarm = ? AND id = ?").run(input.id, id)
       if (fresh) {
-        this.db.prepare("UPDATE member SET steps = 0 WHERE swarm = ?").run(input.id)
-        this.db.prepare("UPDATE swarm SET steps = 0, cost = 0 WHERE id = ?").run(input.id)
+        const since = this.lastSeq(input.id)
+        this.db.prepare("UPDATE swarm SET steps = 0, cost = 0, since = ? WHERE id = ?").run(since, input.id)
+        // 工蜂不再补收上一轮的帖子，尤其是“蜂群已停止”，免得它在新一轮里误以为要停；主管照常收
+        this.db.prepare("UPDATE member SET steps = 0, seen = CASE WHEN session = swarm THEN seen ELSE ? END WHERE swarm = ?").run(since, input.id)
       }
       const insert = this.db.prepare("INSERT INTO task (swarm, id, title, detail, deps, files, grp, state, updated) VALUES (?,?,?,?,?,?,?,'open',?)")
       input.tasks.forEach((t, i) => {
@@ -133,6 +135,16 @@ export class Board {
     this.db.prepare("UPDATE swarm SET notice = ?, notice_version = notice_version + 1 WHERE id = ? AND notice <> ?").run(text, id, text)
   }
 
+  // 在公告末尾加一行，返回新全文。读和写在同一个事务里，不会盖掉别人刚写的内容
+  appendNotice(id: string, line: string) {
+    return this.tx(() => {
+      const old = this.swarm(id)?.notice
+      const text = old ? `${old}\n${line}` : line
+      this.setNotice(id, text)
+      return text
+    })
+  }
+
   // 取走这只工蜂还没看过的公告；看过当前版本就没有
   takeNotice(session: string): { version: number; text: string } | undefined {
     const r = this.db.prepare("SELECT s.notice text, s.notice_version version, m.notice_seen seen FROM member m JOIN swarm s ON s.id = m.swarm WHERE m.session = ?").get(session) as { text: string; version: number; seen: number } | null | undefined
@@ -142,7 +154,8 @@ export class Board {
     return r.text || r.seen ? { version: r.version, text: r.text } : undefined
   }
 
-  forgetNotice(session: string) { this.db.prepare("UPDATE member SET notice_seen = 0 WHERE session = ?").run(session) }
+  // 记成 -1 而不是 0：看过公告的工蜂，压缩后公告又被清空时仍要知道它作废了
+  forgetNotice(session: string) { this.db.prepare("UPDATE member SET notice_seen = -1 WHERE session = ? AND notice_seen > 0").run(session) }
 
   join(swarm: string, session: string, name: string) {
     this.db.prepare("INSERT OR IGNORE INTO member (session, swarm, name, steps, seen, cost_seen) VALUES (?,?,?,0,?,0)").run(session, swarm, name, this.lastSeq(swarm))
@@ -224,12 +237,12 @@ export class Board {
     return { task, reason: "ok", deps: task.deps.map((d) => dep.get(swarm, d)).filter(Boolean) as Claim["deps"], ...extra }
   }
 
-  // 工蜂换到新组时补上该组最近的事实。它还没读到的帖子会在下一步推送，这里只补推送已经略过的。
+  // 工蜂换到新组时补上该组本轮最近的事实，上一轮的可能已经过时。它还没读到的帖子会在下一步推送，这里只补推送已经略过的。
   private regroup(swarm: string, name: string, group: string): Post[] {
     const m = this.db.prepare("SELECT session, seen, grp FROM member WHERE swarm = ? AND name = ?").get(swarm, name) as { session: string; seen: number; grp: string } | null | undefined
     if (!m || m.grp === group) return []
     this.db.prepare("UPDATE member SET grp = ? WHERE session = ?").run(group, m.session)
-    return (this.db.prepare("SELECT seq, author, kind, target AS \"to\", text, created FROM post WHERE swarm = ? AND seq <= ? AND kind = 'fact' AND target IS NULL AND scope = ? AND author <> ? ORDER BY seq DESC LIMIT 5").all(swarm, m.seen, `g:${group}`, name) as Post[]).reverse()
+    return (this.db.prepare("SELECT seq, author, kind, target AS \"to\", text, created FROM post WHERE swarm = ? AND seq > (SELECT since FROM swarm WHERE id = ?) AND seq <= ? AND kind = 'fact' AND target IS NULL AND scope = ? AND author <> ? ORDER BY seq DESC LIMIT 5").all(swarm, swarm, m.seen, `g:${group}`, name) as Post[]).reverse()
   }
 
   // epoch 对不上说明这次认领已经过期、放回或被别人接手
@@ -260,6 +273,12 @@ export class Board {
   called(session: string) {
     const m = this.member(session)
     return !!m && !!this.db.prepare("SELECT 1 x FROM post WHERE swarm = ? AND seq > ? AND target = ? LIMIT 1").get(m.swarm, m.seen, m.name)
+  }
+
+  // author 点名给这个会话的“决定”还没读到：用来发现用户刚改过公告
+  undecided(session: string, author: string) {
+    const m = this.member(session)
+    return !!m && !!this.db.prepare("SELECT 1 x FROM post WHERE swarm = ? AND seq > ? AND target = ? AND author = ? AND kind = 'decision' LIMIT 1").get(m.swarm, m.seen, m.name, author)
   }
 
   // 取走未读帖子：别人发的，且点名给自己或推送范围包含自己（主管收所有没点名的）。最多 max 条，其余只报数量。
