@@ -129,7 +129,9 @@ function settingsPage(env, st) {
         const m = find(ref);
         return m ? `${m.provider} / ${m.name}` : `${ref.providerID} / ${ref.id}`;
     };
-    const levels = info ? info.variants : [];
+    // 保存的级别后来没了：仍列出来，用户才看得到，也能改回默认
+    const gone = !!(info && model.variant && !info.variants.includes(model.variant));
+    const levels = info ? (gone ? [...info.variants, model.variant] : info.variants) : [];
     const base = info && info.defaultVariant;
     const testing = !!(st.test && st.test.running);
 
@@ -152,13 +154,14 @@ function settingsPage(env, st) {
                       ui.select({
                           key: "settings-variant",
                           label: T("effort"),
-                          value: (model.variant && levels.includes(model.variant) && model.variant) || "",
+                          value: model.variant || "",
                           options: [{ value: "", label: base ? T("effortDefaultIs", { level: base }) : T("effortDefault") }, ...levels.map((v) => ({ value: v, label: v }))],
                           disabled: st.busy,
                           onChange: (e) => env.setVariant(st, e.value || ""),
                       }),
                   ])
                 : ui.text(model ? T("effortNone") : T("effortLead"), BODY, { color: "text-weak", wrap: true }),
+            gone ? ui.text(T("effortGone"), LABEL, { color: "status-warning", wrap: true }) : null,
         ]),
         ui.col({ key: "settings-test", w: "full", gap: 6, align: "start" }, [
             ui.button({ key: "settings-test-run", text: T("test"), size: "small", variant: "outline", loading: testing, disabled: testing || st.busy || !!(model && !info), onPress: () => env.test(st) }),

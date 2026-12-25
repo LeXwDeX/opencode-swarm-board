@@ -17,6 +17,7 @@ module.exports = plugin.defineWindow((ctx) => {
     /** 设置页：null 表示没打开。换会话或关闭时整个丢掉，迟到的结果写进旧对象，不影响现在的画面
      * @type {{sessionId: string, data: any, error: boolean, busy: boolean, test: any} | null} */
     let settings = null;
+    let saving = Promise.resolve(true); // 最近一次保存，不会失败，只会得到 false
 
     const keyOf = (sessionId) => {
         const s = Sessions.Get(sessionId);
@@ -101,7 +102,8 @@ module.exports = plugin.defineWindow((ctx) => {
         st.test = null;
         st.data.model = model;
         changed.Fire();
-        if (!(await act(st.sessionId, "configure", model ? { model } : {}))) await loadSettings(st);
+        saving = act(st.sessionId, "configure", model ? { model } : {});
+        if (!(await saving)) await loadSettings(st);
         st.busy = false;
         changed.Fire();
     }
@@ -178,9 +180,11 @@ module.exports = plugin.defineWindow((ctx) => {
             changed.Fire();
         },
         settings: () => settings,
-        openSettings(sessionId) {
-            settings = { sessionId, data: null, error: false, busy: false, test: null };
-            loadSettings(settings);
+        async openSettings(sessionId) {
+            const st = (settings = { sessionId, data: null, error: false, busy: false, test: null });
+            changed.Fire();
+            await saving; // 刚改完就关掉再打开时，等保存完再读，免得读到旧值
+            await loadSettings(st);
         },
         closeSettings() {
             settings = null;

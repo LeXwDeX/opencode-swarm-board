@@ -15,6 +15,7 @@
   "model": "Worker model", "followLead": "Same as the main agent", "pickModel": "Choose the worker model",
   "searchModel": "Search models…", "change": "Change", "effort": "Thinking level",
   "effortDefault": "Default", "effortDefaultIs": "Default ({{level}})", "effortNone": "This model has no thinking levels to choose from",
+  "effortGone": "This model no longer has this thinking level. Swarms will use its default level",
   "effortLead": "Same level as the main agent", "unavailable": "This model isn't available now. Swarms will use the main agent's model", "test": "Test",
   "testing": "Testing…", "testHint": "Sends one very short request to check that the model responds", "testOk": "Reachable, took {{seconds}} s",
   "testFailed": "Couldn't reach the model", "testTimeout": "No response within 60 seconds", "settingsFailed": "Couldn't read the settings. Check that the server's swarm plugin is up to date and restarted."
