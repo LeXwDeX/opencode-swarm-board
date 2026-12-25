@@ -15,7 +15,7 @@ module.exports = plugin.defineWindow((ctx) => {
     let to = "";
     let timer = null;
     /** 设置页：null 表示没打开。换会话或关闭时整个丢掉，迟到的结果写进旧对象，不影响现在的画面
-     * @type {{sessionId: string, data: any, error: boolean, busy: boolean, test: any} | null} */
+     * @type {{sessionId: string, data: any, error: boolean, busy: boolean, test: any, seen: string} | null} */
     let settings = null;
     let saving = Promise.resolve(true); // 最近一次保存，不会失败，只会得到 false
 
@@ -85,13 +85,35 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    // 主会话现在的模型，用来发现设置页开着时它被换了
+    function leadKey(sessionId) {
+        const own = Sessions.Get(sessionId);
+        const s = (own && own.parentId && Sessions.Get(own.parentId)) || own;
+        return s ? JSON.stringify([s.agent, s.providerId, s.modelId, s.variant]) : "";
+    }
+
     async function loadSettings(st) {
         st.error = false;
+        st.seen = leadKey(st.sessionId);
         changed.Fire();
         try {
             st.data = await call(st.sessionId, "settings");
         } catch (_) {
             st.error = true;
+        }
+        changed.Fire();
+    }
+
+    // 主会话换了模型：只更新“跟随主 agent”那一项，不碰可能正在保存的设置；旧的测试结果不再对应
+    async function refreshLead(st) {
+        const seen = (st.seen = leadKey(st.sessionId));
+        if (!st.data.model) st.test = null;
+        changed.Fire();
+        try {
+            const { lead } = await call(st.sessionId, "settings");
+            if (st.seen === seen) st.data.lead = lead;
+        } catch (_) {
+            if (st.seen === seen) st.error = true;
         }
         changed.Fire();
     }
@@ -144,10 +166,17 @@ module.exports = plugin.defineWindow((ctx) => {
         changed.Fire();
     }
 
+    // 打开的是公告板，不停在上次没退出的设置页
+    function showBoard() {
+        settings = null;
+        changed.Fire();
+        Layout.OpenPanel("board");
+    }
+
     Server.OnEvent(`rpc.${RPC}.changed`).Connect((event) => {
         const data = (event.data && event.data.data) || event.data || {};
         const s = Sessions.Routed();
-        if (data.started && s && s.id === data.swarm) Layout.OpenPanel("board");
+        if (data.started && s && s.id === data.swarm) showBoard();
         soon();
     });
     Sessions.RoutedChanged.Connect((s) => {
@@ -157,6 +186,7 @@ module.exports = plugin.defineWindow((ctx) => {
     });
     // 工蜂的忙闲和费用来自会话本身
     Sessions.Changed.Connect((s) => {
+        if (settings && settings.data && settings.seen !== leadKey(settings.sessionId)) task.spawn(refreshLead, settings);
         const r = Sessions.Routed();
         const e = r && get(r.id);
         if (e && e.board && e.board.workers.some((w) => w.session === s.id)) soon();
@@ -181,7 +211,7 @@ module.exports = plugin.defineWindow((ctx) => {
         },
         settings: () => settings,
         async openSettings(sessionId) {
-            const st = (settings = { sessionId, data: null, error: false, busy: false, test: null });
+            const st = (settings = { sessionId, data: null, error: false, busy: false, test: null, seen: "" });
             changed.Fire();
             await saving; // 刚改完就关掉再打开时，等保存完再读，免得读到旧值
             await loadSettings(st);
@@ -229,7 +259,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const tone = b.state === "running" ? "accent" : b.state === "stopped" || done < b.tasks.length ? "warning" : "success";
             return { label: I18n.T("pill", { done, total: b.tasks.length }), icon: "swarm", tone };
         },
-        run: () => Layout.OpenPanel("board"),
+        run: showBoard,
     });
 
     ctx.AddCommand({

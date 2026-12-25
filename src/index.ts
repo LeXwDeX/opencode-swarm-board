@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
 import { Board, type Kind, type TaskInput } from "./board.ts"
-import { choose, invalid, same, type Ref } from "./model.ts"
+import { choose, current, invalid, same, type Ref } from "./model.ts"
 import { pool, Waiters } from "./wait.ts"
 
 const WORKER = "swarm-worker"
@@ -77,12 +77,20 @@ export default Plugin.define({
     const savedModel = async () => (await ctx.storage.get(MODEL)) as Ref | undefined
     // 工蜂要靠工具干活，不支持工具的模型不列
     const usable = async () => (await ctx.model.list()).data.filter((m) => m.capabilities.tools)
-    // 会话没选过模型时没有记录，用的是默认模型
-    const defaultModel = async (): Promise<Ref | undefined> => {
+    // 会话没选过模型时没有记录，按宿主的规则找出它实际在用的。默认模型会跟着别的会话变，只能最后才用
+    const leadModel = async (sessionID: string): Promise<Ref | undefined> => {
+      const lead = await ctx.session.get({ sessionID })
+      if (lead.model) return lead.model as Ref
+      const [agents, models, messages] = await Promise.all([ctx.agent.list(), ctx.model.list(), ctx.session.context({ sessionID })])
+      const ran = messages.findLast((m) => m.type === "assistant")
+      // 会话没记录 agent 时用的是默认 agent，宿主把它排在第一个
+      const agent = lead.agent ? agents.data.find((a) => a.id === lead.agent) : agents.data[0]
+      const found = current(agent?.model as Ref | undefined, ran?.model as Ref | undefined, models.data)
+      if (found) return found
       const m = (await ctx.model.default()).data
       return m ? { providerID: m.providerID, id: m.id } : undefined
     }
-    const leadModel = async (sessionID: string) => ((await ctx.session.get({ sessionID: board.member(sessionID)?.swarm ?? sessionID })).model as Ref | undefined) ?? (await defaultModel())
+    const leadOf = (sessionID: string) => board.member(sessionID)?.swarm ?? sessionID
 
     const rpc = await ctx.rpc.register(SwarmRpc, {
       snapshot: async (input) => ({ board: await snapshot((input as { sessionID: string }).sessionID) }),
@@ -113,7 +121,7 @@ export default Plugin.define({
       },
       settings: async (input) => {
         const [saved, models, providers, lead] = await Promise.all([
-          savedModel(), usable(), ctx.provider.list(), leadModel((input as { sessionID: string }).sessionID),
+          savedModel(), usable(), ctx.provider.list(), leadModel(leadOf((input as { sessionID: string }).sessionID)),
         ])
         const names = new Map(providers.data.map((p) => [p.id as string, p.name]))
         return {
@@ -139,7 +147,7 @@ export default Plugin.define({
         const signal = AbortSignal.timeout(TEST_TIMEOUT)
         try {
           // 和开蜂群时一样，思考级别已经没了就用默认级别；模型不存在则照发，让宿主报错
-          const ref = model ? (choose(model, await usable(), undefined).model ?? model) : await leadModel(sessionID)
+          const ref = model ? (choose(model, await usable(), undefined).model ?? model) : await leadModel(leadOf(sessionID))
           await ctx.experimental.generate.text({ prompt: "Reply with OK only.", ...(ref ? { model: ref as never } : {}) }, { signal })
           return { ok: true, ms: Date.now() - began }
         } catch (error) {
@@ -272,10 +280,8 @@ export default Plugin.define({
           const id = c.sessionID as string
           // 选模型要查宿主，可能失败，所以在写公告板之前做完，免得留下没有工蜂的任务。也不能放到下面的公告检查之后，那里到写入之间不能等待
           const saved = await savedModel()
-          const { model, note } = choose(saved, saved ? await usable() : [], lead.model as Ref | undefined)
+          const { model, note } = choose(saved, saved ? await usable() : [], await leadModel(id))
           const existing = board.workers(id)
-          // 沿用的工蜂还停在当时的模型上，要换成现在该用的；新建的不传模型就会用默认的
-          const target = existing.length ? (model ?? (await defaultModel())) : undefined
           if (input.notice.trim() && board.swarm(id)?.state === "running") mergeable(id)
           // 中断和出错的最后一步可能还没结算（事件流断开时会漏），先记到上一轮，免得算进新一轮
           if (board.swarm(id)?.state !== "running") await pool(PARALLEL, board.workers(id), async (w) => board.settle(w.session, await costOf(w.session)))
@@ -301,9 +307,10 @@ export default Plugin.define({
             status.set(w.session, "busy")
             // 等宿主期间它可能已经自己停下，那时状态已是新的，再写回旧的“忙”就叫不醒它了
             const undo = (error: unknown) => { if (status.get(w.session) === "busy") status.set(w.session, was); throw error }
-            if (target && taken.has(w.name)) {
+            // 沿用的工蜂还停在当时的模型上，要换成现在该用的
+            if (model && taken.has(w.name)) {
               const now = (await ctx.session.get({ sessionID: w.session }).catch(() => undefined))?.model as Ref | undefined
-              if (!now || !same(now, target)) await ctx.session.switchModel({ sessionID: w.session, model: target as never }).catch(undo)
+              if (!now || !same(now, model)) await ctx.session.switchModel({ sessionID: w.session, model: model as never }).catch(undo)
             }
             await ctx.session.prompt({ sessionID: w.session, text: `你是${w.name}。蜂群目标：${input.goal}\n公告板上有${taken.has(w.name) ? "新" : ""}任务，调用 swarm_claim 开始。` })
               .catch(undo)

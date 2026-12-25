@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { choose, invalid, same } from "../src/model.ts"
+import { choose, current, invalid, same } from "../src/model.ts"
 
 const models = [
   { providerID: "p", id: "a", variants: [{ id: "low" }, { id: "high" }] },
@@ -31,6 +31,14 @@ test("invalid 区分模型和思考级别", () => {
   expect(invalid({ providerID: "p", id: "x" }, models)).toBe("model")
   expect(invalid({ providerID: "p", id: "org/b", variant: "low" }, models)).toBe("variant")
   expect(invalid(lead, models)).toBeUndefined()
+})
+
+test("主 agent 没选过模型时，先用 agent 配置的，再用上一步跑过的，跳过不可用的", () => {
+  const agent = { providerID: "p", id: "org/b" }
+  const gone = { providerID: "q", id: "x" }
+  expect(current(agent, lead, models)).toEqual(agent)
+  expect(current(gone, lead, models)).toEqual(lead)
+  expect(current(undefined, gone, models)).toBeUndefined()
 })
 
 test("没写思考级别和 default 视为相同", () => {

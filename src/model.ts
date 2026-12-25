@@ -15,6 +15,11 @@ export function invalid(ref: Ref, models: readonly Model[]) {
   if (ref.variant && !found.variants.some((v) => v.id === ref.variant)) return "variant" as const
 }
 
+// 会话没选过模型时实际在用的模型：宿主依次用 agent 配置的、上一步跑过的，已经不可用的跳过；都没有才用默认模型
+export function current(agent: Ref | undefined, ran: Ref | undefined, models: readonly Model[]) {
+  return [agent, ran].find((m) => m && invalid(m, models) !== "model")
+}
+
 export function choose(saved: Ref | undefined, models: readonly Model[], lead: Ref | undefined): { model?: Ref; note?: string } {
   if (!saved) return { model: lead }
   const bad = invalid(saved, models)
