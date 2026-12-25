@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
 import { Board, type Kind, type TaskInput } from "./board.ts"
+import { choose, invalid, same, type Ref } from "./model.ts"
 import { pool, Waiters } from "./wait.ts"
 
 const WORKER = "swarm-worker"
@@ -13,10 +14,13 @@ const LEAD = "主管"
 const USER = "用户"
 const RECHECK = 30_000 // 等任务时的兜底复查：租约过期、别的进程改库都不会唤醒本进程
 const PARALLEL = 8 // 同时创建或启动的工蜂会话数
+const MODEL = "worker-model" // 存工蜂模型设置的键，所有项目共用
+const TEST_TIMEOUT = 60_000
 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object" as const, properties, required, additionalProperties: false })
 const str = (description: string) => ({ type: "string" as const, description })
 const any = { type: "object" as const, additionalProperties: true }
+const model = obj({ providerID: { type: "string" }, id: { type: "string" }, variant: { type: "string" } }, ["providerID", "id"])
 
 // 工蜂写的内容混在推送里，不能让它冒充公告、用户或系统：标签改成全角，续行缩进
 const quote = (text: string) => text.replace(/<(?=\s*\/?\s*(?:swarm-|board-update))/gi, "＜").replace(/\r\n?|\n/g, "\n  ")
@@ -28,6 +32,10 @@ const SwarmRpc = Rpc.define({
     post: { input: obj({ sessionID: { type: "string" }, text: { type: "string" }, to: { type: "string" } }, ["sessionID", "text"]), output: any },
     notice: { input: obj({ sessionID: { type: "string" }, text: { type: "string" } }, ["sessionID", "text"]), output: any },
     stop: { input: obj({ sessionID: { type: "string" } }, ["sessionID"]), output: any },
+    settings: { input: obj({ sessionID: { type: "string" } }, ["sessionID"]), output: any },
+    // 两个方法都是不带 model 表示跟随主 agent
+    configure: { input: obj({ sessionID: { type: "string" }, model }, ["sessionID"]), output: any },
+    test: { input: obj({ sessionID: { type: "string" }, model }, ["sessionID"]), output: any },
   },
   events: { changed: { schema: obj({ swarm: { type: "string" }, started: { type: "boolean" } }, ["swarm"]) } },
 })
@@ -66,6 +74,16 @@ export default Plugin.define({
       return s && Number(s.cost ?? 0)
     }
 
+    const savedModel = async () => (await ctx.storage.get(MODEL)) as Ref | undefined
+    // 工蜂要靠工具干活，不支持工具的模型不列
+    const usable = async () => (await ctx.model.list()).data.filter((m) => m.capabilities.tools)
+    // 会话没选过模型时没有记录，用的是默认模型
+    const defaultModel = async (): Promise<Ref | undefined> => {
+      const m = (await ctx.model.default()).data
+      return m ? { providerID: m.providerID, id: m.id } : undefined
+    }
+    const leadModel = async (sessionID: string) => ((await ctx.session.get({ sessionID: board.member(sessionID)?.swarm ?? sessionID })).model as Ref | undefined) ?? (await defaultModel())
+
     const rpc = await ctx.rpc.register(SwarmRpc, {
       snapshot: async (input) => ({ board: await snapshot((input as { sessionID: string }).sessionID) }),
       post: async (input) => {
@@ -92,6 +110,40 @@ export default Plugin.define({
         const swarm = board.member((input as { sessionID: string }).sessionID)?.swarm
         if (swarm) await stop(swarm, "用户在面板里停止了蜂群")
         return { ok: !!swarm }
+      },
+      settings: async (input) => {
+        const [saved, models, providers, lead] = await Promise.all([
+          savedModel(), usable(), ctx.provider.list(), leadModel((input as { sessionID: string }).sessionID),
+        ])
+        const names = new Map(providers.data.map((p) => [p.id as string, p.name]))
+        return {
+          model: saved ?? null, lead: lead ?? null,
+          models: models.map((m) => ({ providerID: m.providerID, provider: names.get(m.providerID) ?? m.providerID, id: m.id, name: m.name, variants: m.variants.map((v) => v.id), defaultVariant: m.experimental?.defaultVariant ?? null })),
+        }
+      },
+      configure: async (input) => {
+        const ref = (input as { model?: Ref }).model
+        if (!ref) {
+          await ctx.storage.remove(MODEL)
+          return { ok: true }
+        }
+        const bad = invalid(ref, await usable())
+        if (bad) return { ok: false, error: bad === "model" ? `模型 ${ref.providerID}/${ref.id} 不可用` : `${ref.providerID}/${ref.id} 没有思考级别 ${ref.variant}` }
+        await ctx.storage.set(MODEL, { ...ref })
+        return { ok: true }
+      },
+      // 发一个最短的请求，只看模型能不能访问。宿主遇到限流会按对方要求一直等，所以自己限时
+      test: async (input) => {
+        const { sessionID, model } = input as { sessionID: string; model?: Ref }
+        const began = Date.now()
+        const signal = AbortSignal.timeout(TEST_TIMEOUT)
+        try {
+          const ref = model ?? (await leadModel(sessionID))
+          await ctx.experimental.generate.text({ prompt: "Reply with OK only.", ...(ref ? { model: ref as never } : {}) }, { signal })
+          return { ok: true, ms: Date.now() - began }
+        } catch (error) {
+          return { ok: false, ms: Date.now() - began, timeout: signal.aborted, error: String((error as Error)?.message || error).slice(0, 500) }
+        }
       },
     })
     // 按蜂群合并，最多约每 0.3 秒发一次；启动事件会让面板打开，立即单独发
@@ -223,14 +275,18 @@ export default Plugin.define({
           board.start({ id, goal: input.goal, notice: input.notice.trim(), tasks: input.tasks, maxSteps, maxCost })
           board.join(id, id, LEAD)
           waiters.wake(id)
+          const saved = await savedModel()
+          const { model, note } = choose(saved, saved ? await usable() : [], lead.model as Ref | undefined)
           const agent = (await ctx.agent.list()).data.find((a) => a.id === c.agent)
           const existing = board.workers(id)
+          // 沿用的工蜂还停在当时的模型上，要换成现在该用的；新建的不传模型就会用默认的
+          const target = existing.length ? (model ?? (await defaultModel())) : undefined
           const count = Math.min(maxWorkers, input.workers ?? Math.min(3, input.tasks.length))
           const taken = new Set(existing.map((w) => w.name))
           const fresh: string[] = []
           for (let n = 1; existing.length + fresh.length < count; n++) if (!taken.has(`工蜂${n}`)) fresh.push(`工蜂${n}`)
           const made = await pool(PARALLEL, fresh, (name) => ctx.session.create({
-            parentID: lead.id, title: name, agent: WORKER, model: lead.model,
+            parentID: lead.id, title: name, agent: WORKER, model: model as typeof lead.model,
             // 工蜂的权限不超过主 agent，并且不能再往下派、不能改公告
             permissions: [...(agent?.permissions ?? []), ...(lead.permissions ?? []), ...["subagent", "swarm_start", "swarm_notice"].map((action) => ({ action, resource: "*", effect: "deny" as const }))],
           }))
@@ -241,6 +297,10 @@ export default Plugin.define({
             nudged.delete(w.session)
             const was = status.get(w.session) ?? "idle"
             status.set(w.session, "busy")
+            if (target && taken.has(w.name)) {
+              const now = (await ctx.session.get({ sessionID: w.session }).catch(() => undefined))?.model as Ref | undefined
+              if (!now || !same(now, target)) await ctx.session.switchModel({ sessionID: w.session, model: target as never }).catch((error) => { status.set(w.session, was); throw error })
+            }
             await ctx.session.prompt({ sessionID: w.session, text: `你是${w.name}。蜂群目标：${input.goal}\n公告板上有${taken.has(w.name) ? "新" : ""}任务，调用 swarm_claim 开始。` })
               .catch((error) => { status.set(w.session, was); throw error })
           })
@@ -248,7 +308,7 @@ export default Plugin.define({
           const errors = [...made, ...sent].filter((r) => r.status === "rejected")
           if (!names.length) throw errors[0]?.reason ?? new Error("没有启动任何工蜂")
           changed(id, true)
-          return { content: `蜂群已启动：${input.tasks.length} 个任务，${names.join("、")}。${errors.length ? `另有 ${errors.length} 只启动失败：${errors[0]!.reason}。` : ""}现在结束你的回合，等工蜂完成的通知。` }
+          return { content: `蜂群已启动：${input.tasks.length} 个任务，${names.join("、")}。${errors.length ? `另有 ${errors.length} 只启动失败：${errors[0]!.reason}。` : ""}${note ? `${note}，请告诉用户。` : ""}现在结束你的回合，等工蜂完成的通知。` }
         },
       })
       e.add({

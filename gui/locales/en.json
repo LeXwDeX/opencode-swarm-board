@@ -10,5 +10,12 @@
   "notice": "Notice", "noNotice": "No notice yet", "toNotice": "Add to notice",
   "everyone": "Everyone", "placeholder": "Tell the swarm something…", "noPosts": "No posts yet",
   "emptyTitle": "No swarm in this session", "emptyText": "Ask the agent to start a swarm for work that splits into independent tasks. Its tasks, workers and posts appear here.",
-  "loadFailed": "Couldn't read the board. Check that the swarm plugin is enabled on this server.", "retry": "Retry", "requestFailed": "Request failed"
+  "loadFailed": "Couldn't read the board. Check that the swarm plugin is enabled on this server.", "retry": "Retry", "requestFailed": "Request failed",
+  "settings": "Settings", "settingsHint": "Applies to every project. Changes take effect the next time a swarm starts or gets more tasks.", "back": "Back",
+  "model": "Worker model", "followLead": "Same as the main agent", "pickModel": "Choose the worker model",
+  "searchModel": "Search models…", "change": "Change", "effort": "Thinking level",
+  "effortDefault": "Default", "effortDefaultIs": "Default ({{level}})", "effortNone": "This model has no thinking levels to choose from",
+  "effortLead": "Same level as the main agent", "unavailable": "This model isn't available now. Swarms will use the main agent's model", "test": "Test",
+  "testing": "Testing…", "testHint": "Sends one very short request to check that the model responds", "testOk": "Reachable, took {{seconds}} s",
+  "testFailed": "Couldn't reach the model", "testTimeout": "No response within 60 seconds", "settingsFailed": "Couldn't read the settings. Check that the server's swarm plugin is up to date and restarted."
 }

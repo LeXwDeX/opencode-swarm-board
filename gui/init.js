@@ -6,7 +6,7 @@ const RPC = "swarm-board";
 const NOTICE = view_.NOTICE;
 
 module.exports = plugin.defineWindow((ctx) => {
-    const { Server, Sessions, Layout, Toast, Tabs, I18n } = ctx.services;
+    const { Server, Sessions, Layout, Toast, Tabs, I18n, Dialog } = ctx.services;
     const changed = ctx.CreateSignal();
     const editor = ctx.CreateEditor();
     /** @type {Map<string, {board: any, error: boolean, loading: boolean, again: boolean}>} */
@@ -14,15 +14,18 @@ module.exports = plugin.defineWindow((ctx) => {
     const open = new Set(); // 展开了详情的任务
     let to = "";
     let timer = null;
+    /** 设置页：null 表示没打开。换会话或关闭时整个丢掉，迟到的结果写进旧对象，不影响现在的画面
+     * @type {{sessionId: string, data: any, error: boolean, busy: boolean, test: any} | null} */
+    let settings = null;
 
     const keyOf = (sessionId) => {
         const s = Sessions.Get(sessionId);
         return `${s ? s.serverId : ""}:${sessionId}`;
     };
 
-    async function call(sessionId, method, input) {
+    async function call(sessionId, method, input, timeout) {
         const s = Sessions.Get(sessionId);
-        const res = await Server.RpcAsync(RPC, method, Object.assign({ sessionID: sessionId }, input), { directory: s ? s.directory : undefined });
+        const res = await Server.RpcAsync(RPC, method, Object.assign({ sessionID: sessionId }, input), { directory: s ? s.directory : undefined, timeout });
         if (!res || !res.ok) throw new Error((res && res.error) || "");
         const json = res.json || {};
         return json.output || (json.data && json.data.output) || json;
@@ -81,6 +84,64 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    async function loadSettings(st) {
+        st.error = false;
+        changed.Fire();
+        try {
+            st.data = await call(st.sessionId, "settings");
+        } catch (_) {
+            st.error = true;
+        }
+        changed.Fire();
+    }
+
+    // 选了就保存，保存期间控件不可用；没保存成功就读回服务端的值
+    async function configure(st, model) {
+        st.busy = true;
+        st.test = null;
+        st.data.model = model;
+        changed.Fire();
+        if (!(await act(st.sessionId, "configure", model ? { model } : {}))) await loadSettings(st);
+        st.busy = false;
+        changed.Fire();
+    }
+
+    async function pickModel(st) {
+        const LEAD = ":lead";
+        const { model, models } = st.data;
+        const key = (m) => `${m.providerID}/${m.id}`;
+        const sorted = models.slice().sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name));
+        const picked = await Dialog.SelectAsync({
+            title: I18n.T("pickModel"),
+            placeholder: I18n.T("searchModel"),
+            value: model ? key(model) : LEAD,
+            options: [{ value: LEAD, label: I18n.T("followLead") }].concat(
+                sorted.map((m) => ({ value: key(m), label: m.name, description: m.name === m.id ? undefined : m.id, group: m.provider }))
+            ),
+        });
+        if (!picked || st.busy) return;
+        if (picked === LEAD) return configure(st, null);
+        const next = models.find((m) => key(m) === picked);
+        if (!next) return;
+        // 新模型也有同名的思考级别就保留
+        const variant = model && next.variants.includes(model.variant) ? model.variant : undefined;
+        await configure(st, Object.assign({ providerID: next.providerID, id: next.id }, variant ? { variant } : {}));
+    }
+
+    async function test(st) {
+        const mine = (st.test = { running: true });
+        changed.Fire();
+        let result;
+        try {
+            // 服务端自己限时 60 秒，这里多留一点
+            result = await call(st.sessionId, "test", st.data.model ? { model: st.data.model } : {}, 75);
+        } catch (err) {
+            result = { ok: false, error: String((err && err.message) || "") };
+        }
+        if (st.test === mine) st.test = result; // 测试期间换了模型就不显示旧结果
+        changed.Fire();
+    }
+
     Server.OnEvent(`rpc.${RPC}.changed`).Connect((event) => {
         const data = (event.data && event.data.data) || event.data || {};
         const s = Sessions.Routed();
@@ -89,6 +150,7 @@ module.exports = plugin.defineWindow((ctx) => {
     });
     Sessions.RoutedChanged.Connect((s) => {
         to = "";
+        settings = null;
         if (s) load(s.id);
     });
     // 工蜂的忙闲和费用来自会话本身
@@ -115,6 +177,19 @@ module.exports = plugin.defineWindow((ctx) => {
             if (!open.delete(id)) open.add(id);
             changed.Fire();
         },
+        settings: () => settings,
+        openSettings(sessionId) {
+            settings = { sessionId, data: null, error: false, busy: false, test: null };
+            loadSettings(settings);
+        },
+        closeSettings() {
+            settings = null;
+            changed.Fire();
+        },
+        reloadSettings: loadSettings,
+        pickModel,
+        setVariant: (st, variant) => configure(st, Object.assign({ providerID: st.data.model.providerID, id: st.data.model.id }, variant ? { variant } : {})),
+        test,
         openSession: (id) => Tabs.Open({ sessionId: id }),
         reload: load,
         stop: (sessionId) => act(sessionId, "stop"),

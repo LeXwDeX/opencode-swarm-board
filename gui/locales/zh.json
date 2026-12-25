@@ -10,5 +10,12 @@
   "notice": "公告", "noNotice": "暂无公告", "toNotice": "写入公告",
   "everyone": "所有工蜂", "placeholder": "给蜂群发条消息…", "noPosts": "还没有帖子",
   "emptyTitle": "这个会话还没有蜂群", "emptyText": "让 agent 为能拆成独立任务的工作开一个蜂群，任务、工蜂和帖子会显示在这里。",
-  "loadFailed": "读取公告板失败。请确认当前服务器启用了蜂群插件。", "retry": "重试", "requestFailed": "请求失败"
+  "loadFailed": "读取公告板失败。请确认当前服务器启用了蜂群插件。", "retry": "重试", "requestFailed": "请求失败",
+  "settings": "设置", "settingsHint": "对所有项目生效。改动从下次开蜂群或追加任务时开始使用。", "back": "返回",
+  "model": "工蜂模型", "followLead": "跟随主 agent", "pickModel": "选择工蜂模型",
+  "searchModel": "搜索模型…", "change": "更换", "effort": "思考级别",
+  "effortDefault": "默认", "effortDefaultIs": "默认（{{level}}）", "effortNone": "这个模型没有可选的思考级别",
+  "effortLead": "跟随主 agent 的级别", "unavailable": "这个模型现在不可用，开蜂群时会改用主 agent 的模型", "test": "测试",
+  "testing": "测试中…", "testHint": "发一个最短的请求，确认模型能访问", "testOk": "可以访问，用时 {{seconds}} 秒",
+  "testFailed": "访问失败", "testTimeout": "60 秒内没有响应", "settingsFailed": "读取设置失败。请确认服务器上的蜂群插件是最新版本并已重启。"
 }

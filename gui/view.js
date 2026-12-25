@@ -1,4 +1,4 @@
-// 面板的画面：顶部概览，中间是公告、任务、工蜂、公告板，底部发消息。只用宿主自带的 ui.* 组件和语义色。
+// 面板的画面：顶部概览，中间是公告、任务、工蜂、公告板，底部发消息；点齿轮换成设置页。只用宿主自带的 ui.* 组件和语义色。
 const ui = require("@opencode/ui");
 
 const LABEL = Object.freeze({ size: 12, lineHeight: 16, color: "text-weaker" });
@@ -94,15 +94,92 @@ function message(env, title, text, action) {
     return ui.col({ w: "full", h: "full", center: true, gap: 8, pad: 24, fill: "bg-base" }, children);
 }
 
+function gear(env, sid) {
+    return ui.iconButton({ key: "settings", icon: "settings-gear", size: "small", variant: "ghost-muted", label: env.I18n.T("settings"), help: env.I18n.T("settings"), onPress: () => env.openSettings(sid) });
+}
+
+// 还没有蜂群、读取失败时也能进设置：右上角放齿轮，内容照旧居中
+function withGear(env, sid, content) {
+    return ui.col({ w: "full", h: "full", fill: "bg-base" }, [content, ui.row({ pin: { top: 10, right: 12 } }, [gear(env, sid)])]);
+}
+
+function testResult(env, test) {
+    const T = env.I18n.T;
+    if (!test) return ui.text(T("testHint"), LABEL, { wrap: true });
+    if (test.running) return ui.text(T("testing"), LABEL);
+    if (test.ok) return ui.text(T("testOk", { seconds: env.I18n.Number(test.ms / 1000, { maxFraction: 1 }) }), LABEL, { color: "status-success", wrap: true });
+    const why = test.timeout ? T("testTimeout") : test.error;
+    return ui.text(why ? `${T("testFailed")}: ${why}` : T("testFailed"), LABEL, { color: "status-danger", wrap: true, selectable: true });
+}
+
+function settingsPage(env, st) {
+    const T = env.I18n.T;
+    const head = ui.row({ key: "settings-head", w: "full", px: 12, py: 10, gap: 6, align: "center", shrink: false }, [
+        ui.iconButton({ key: "settings-back", icon: "arrow-left", size: "small", variant: "ghost-muted", label: T("back"), help: T("back"), onPress: () => env.closeSettings() }),
+        ui.text(T("settings"), BODY, { color: "text-strong", weight: "medium" }),
+    ]);
+    const page = (body) => ui.col({ w: "full", h: "full", fill: "bg-base" }, [head, ui.divider({ color: "border-weak" }), body]);
+    if (st.error) return page(message(env, null, T("settingsFailed"), ui.button({ text: T("retry"), size: "small", onPress: () => env.reloadSettings(st) })));
+    if (!st.data) return page(ui.col({ w: "full", grow: 1, center: true }, [ui.loader()]));
+
+    const { model, lead, models } = st.data;
+    const find = (ref) => ref && models.find((m) => m.providerID === ref.providerID && m.id === ref.id);
+    const info = find(model);
+    const describe = (ref) => {
+        const m = find(ref);
+        return m ? `${m.provider} / ${m.name}` : `${ref.providerID} / ${ref.id}`;
+    };
+    const levels = info ? info.variants : [];
+    const base = info && info.defaultVariant;
+    const testing = !!(st.test && st.test.running);
+
+    const rows = [
+        ui.col({ key: "settings-model", w: "full", gap: 6 }, [
+            ui.text(T("model"), LABEL, { weight: "medium", color: "text-weak" }),
+            ui.row({ w: "full", gap: 8, align: "center" }, [
+                ui.col({ grow: 1, shrink: true, minW: 0 }, [
+                    ui.text(model ? describe(model) : T("followLead"), BODY, { color: "text-strong", truncate: true }),
+                    !model && lead ? ui.text(describe(lead) + (lead.variant && lead.variant !== "default" ? ` · ${lead.variant}` : ""), LABEL, { truncate: true }) : null,
+                ]),
+                ui.button({ key: "settings-pick", text: T("change"), size: "small", variant: "outline", disabled: st.busy, onPress: () => env.pickModel(st) }),
+            ]),
+            model && !info ? ui.text(T("unavailable"), LABEL, { color: "status-warning", wrap: true }) : null,
+        ]),
+        ui.col({ key: "settings-effort", w: "full", gap: 6 }, [
+            ui.text(T("effort"), LABEL, { weight: "medium", color: "text-weak" }),
+            levels.length
+                ? ui.row({ w: "full" }, [
+                      ui.select({
+                          key: "settings-variant",
+                          label: T("effort"),
+                          value: (model.variant && levels.includes(model.variant) && model.variant) || "",
+                          options: [{ value: "", label: base ? T("effortDefaultIs", { level: base }) : T("effortDefault") }, ...levels.map((v) => ({ value: v, label: v }))],
+                          disabled: st.busy,
+                          onChange: (e) => env.setVariant(st, e.value || ""),
+                      }),
+                  ])
+                : ui.text(model ? T("effortNone") : T("effortLead"), BODY, { color: "text-weak", wrap: true }),
+        ]),
+        ui.col({ key: "settings-test", w: "full", gap: 6, align: "start" }, [
+            ui.button({ key: "settings-test-run", text: T("test"), size: "small", variant: "outline", loading: testing, disabled: testing || st.busy || !!(model && !info), onPress: () => env.test(st) }),
+            testResult(env, st.test),
+        ]),
+        ui.text(T("settingsHint"), LABEL, { wrap: true }),
+    ];
+    return page(ui.col({ key: "settings-body", w: "full", grow: 1, minH: 0, shrink: true, scrollY: true, px: 16, py: 14, gap: 18 }, rows));
+}
+
 view_.panel = function (env, view, props, entry, version) {
     const T = env.I18n.T;
     const sid = props.sessionId;
     return view.Memo(`swarm-${sid}`, `${version}:${env.editor.Version()}:${env.I18n.Locale().id}`, () => {
+        const st = env.settings();
+        if (st && st.sessionId === sid) return settingsPage(env, st);
         const b = entry && entry.board;
         if (!b && entry && entry.error) {
-            return message(env, null, T("loadFailed"), ui.button({ text: T("retry"), size: "small", onPress: () => env.reload(sid) }));
+            return withGear(env, sid, message(env, null, T("loadFailed"), ui.button({ text: T("retry"), size: "small", onPress: () => env.reload(sid) })));
         }
-        if (!b) return entry && !entry.loading ? message(env, T("emptyTitle"), T("emptyText")) : ui.col({ w: "full", h: "full", center: true }, [ui.loader()]);
+        if (!b) return entry && !entry.loading ? withGear(env, sid, message(env, T("emptyTitle"), T("emptyText"))) : ui.col({ w: "full", h: "full", center: true }, [ui.loader()]);
 
         const done = new Set(b.tasks.filter((t) => t.state === "done").map((t) => t.id));
         const running = b.state === "running";
@@ -112,7 +189,8 @@ view_.panel = function (env, view, props, entry, version) {
                 ui.text(`${T(`state.${b.state}`)} ${done.size}/${b.tasks.length}`, BODY, { color: "text-strong", weight: "medium", tabular: true, noWrap: true }),
                 ui.text(`${T("steps", { n: b.steps, max: b.maxSteps })} · ${money(env, b.cost)}`, LABEL, { tabular: true, truncate: true, shrink: true, minW: 0 }),
                 ui.spacer(),
-                running ? ui.button({ key: "stop", text: T("stop"), size: "small", variant: "outline", onPress: () => env.stop(sid) }) : ui.box({}),
+                running ? ui.button({ key: "stop", text: T("stop"), size: "small", variant: "outline", onPress: () => env.stop(sid) }) : null,
+                gear(env, sid),
             ]),
             ui.text(b.goal, BODY, { color: "text-weak", wrap: true, maxLines: 2, dir: "auto" }),
         ];

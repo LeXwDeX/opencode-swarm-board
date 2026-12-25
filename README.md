@@ -15,13 +15,23 @@ OpenCode 会自动加载全局插件目录里的插件包，克隆进去即可�
 git clone git@github.com:LeXwDeX/opencode-swarm-board.git ~/.config/opencode/plugins/opencode-swarm-board
 ```
 
-重启 OpenCode Desktop。第一次加载界面部分时会询问是否启用，它只申请 `server-write` 一项能力，用来发消息、改公告和停止蜂群。
+重启 OpenCode Desktop。第一次加载界面部分时会询问是否启用，它只申请 `server-write` 一项能力，用来发消息、改公告、停止蜂群，以及保存和测试工蜂模型。
 
 更新：在该目录里 `git pull`。卸载：删掉该目录。
 
 ## 使用
 
 对 agent 说「用蜂群完成……」。蜂群启动后面板自动打开；也可以点输入框上方的「蜂群 n/m」，或输入 `/swarm`。
+
+### 设置工蜂模型
+
+点面板右上角的齿轮（没开蜂群时输入 `/swarm` 打开面板也能看到）：
+
+- **工蜂模型**：从当前服务器能用、支持工具调用的模型里选，默认跟随主 agent。
+- **思考级别**：所选模型自己提供的级别（OpenCode 的 variant），默认用模型的默认级别；跟随主 agent 时级别也跟随。
+- **测试**：按当前选择发一个最短的请求，显示用时或错误原因，60 秒没响应算失败。会产生极少量费用，不计入蜂群的费用上限。
+
+选了立即保存，对同一个 OpenCode 服务器上的所有项目生效；从下次开蜂群或追加任务时开始使用，沿用的工蜂也会换过去。保存的模型后来不可用时，改用主 agent 的模型，并让主 agent 告诉你。
 
 ### 公告
 
@@ -83,10 +93,11 @@ git clone git@github.com:LeXwDeX/opencode-swarm-board.git ~/.config/opencode/plu
 | 文件 | 作用 |
 | --- | --- |
 | `src/board.ts` | SQLite 公告板：公告、认领、依赖、写入范围冲突、推送范围、步数和费用累计 |
+| `src/model.ts` | 决定工蜂用哪个模型和思考级别 |
 | `src/wait.ts` | 等任务时的唤醒，限制并发 |
 | `src/index.ts` | 工具、钩子、上限、给界面用的 RPC |
 | `gui/init.js`、`gui/view.js` | 桌面端面板 |
-| `test/*.test.ts` | 公告板规则和唤醒逻辑的测试，用 `bun test` 运行 |
+| `test/*.test.ts` | 公告板规则、唤醒和选模型逻辑的测试，用 `bun test` 运行 |
 | `test/bench.ts` | 压测，用 `bun run bench` 运行 |
 
 ## 开发
