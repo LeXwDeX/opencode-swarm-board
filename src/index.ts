@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
 import { Board, type Kind, type TaskInput } from "./board.ts"
-import { choose, current, invalid, same, type Ref } from "./model.ts"
+import { choose, current, inherit, invalid, same, type Ref } from "./model.ts"
 import { pool, Waiters } from "./wait.ts"
 
 const WORKER = "swarm-worker"
@@ -80,13 +80,13 @@ export default Plugin.define({
     // 会话没选过模型时没有记录，按宿主的规则找出它实际在用的。默认模型会跟着别的会话变，只能最后才用
     const leadModel = async (sessionID: string): Promise<Ref | undefined> => {
       const lead = await ctx.session.get({ sessionID })
-      if (lead.model) return lead.model as Ref
+      if (lead.model) return inherit(lead.model as Ref)
       const [agents, models, messages] = await Promise.all([ctx.agent.list(), ctx.model.list(), ctx.session.context({ sessionID })])
       const ran = messages.findLast((m) => m.type === "assistant")
       // 会话没记录 agent 时用的是默认 agent，宿主把它排在第一个
       const agent = lead.agent ? agents.data.find((a) => a.id === lead.agent) : agents.data[0]
       const found = current(agent?.model as Ref | undefined, ran?.model as Ref | undefined, models.data)
-      if (found) return found
+      if (found) return inherit(found)
       const m = (await ctx.model.default()).data
       return m ? { providerID: m.providerID, id: m.id } : undefined
     }

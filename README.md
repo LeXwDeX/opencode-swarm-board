@@ -28,7 +28,7 @@ git clone git@github.com:LeXwDeX/opencode-swarm-board.git ~/.config/opencode/plu
 点面板右上角的齿轮（没开蜂群时输入 `/swarm` 打开面板也能看到）：
 
 - **工蜂模型**：从当前服务器能用、支持工具调用的模型里选，默认跟随主 agent。
-- **思考级别**：所选模型自己提供的级别（OpenCode 的 variant），默认用模型的默认级别；跟随主 agent 时级别也跟随。
+- **思考级别**：所选模型自己提供的级别（OpenCode 的 variant），默认用模型的默认级别；跟随主 agent 时级别也跟随，但不带 OpenAI 的 persistent 模式。
 - **测试**：按当前选择发一个最短的请求，显示用时或错误原因，60 秒没响应算失败。会产生极少量费用，不计入蜂群的费用上限。
 
 选了立即保存，对同一个 OpenCode 服务器上的所有项目生效；从下次开蜂群或追加任务时开始使用，沿用的工蜂也会换过去。保存的模型后来不可用时，改用主 agent 的模型，并让主 agent 告诉你。

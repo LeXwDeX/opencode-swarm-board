@@ -20,6 +20,9 @@ export function current(agent: Ref | undefined, ran: Ref | undefined, models: re
   return [agent, ran].find((m) => m && invalid(m, models) !== "model")
 }
 
+// 主 agent 的模型交给工蜂时去掉 OpenAI 的 persistent：它不是思考级别，而是给会话加上“结束前再想想还能做什么”的指令，宿主派子 agent 时同样去掉
+export const inherit = (m: Ref): Ref => m.providerID === "openai" && m.variant === "persistent" ? { providerID: m.providerID, id: m.id } : m
+
 export function choose(saved: Ref | undefined, models: readonly Model[], lead: Ref | undefined): { model?: Ref; note?: string } {
   if (!saved) return { model: lead }
   const bad = invalid(saved, models)

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { choose, current, invalid, same } from "../src/model.ts"
+import { choose, current, inherit, invalid, same } from "../src/model.ts"
 
 const models = [
   { providerID: "p", id: "a", variants: [{ id: "low" }, { id: "high" }] },
@@ -44,4 +44,10 @@ test("主 agent 没选过模型时，先用 agent 配置的，再用上一步跑
 test("没写思考级别和 default 视为相同", () => {
   expect(same({ providerID: "p", id: "a" }, { providerID: "p", id: "a", variant: "default" })).toBe(true)
   expect(same({ providerID: "p", id: "a" }, lead)).toBe(false)
+})
+
+test("跟随主 agent 时不带 OpenAI 的 persistent，其他思考级别照带", () => {
+  expect(inherit({ providerID: "openai", id: "a", variant: "persistent" })).toEqual({ providerID: "openai", id: "a" })
+  expect(inherit({ providerID: "p", id: "a", variant: "persistent" })).toEqual({ providerID: "p", id: "a", variant: "persistent" })
+  expect(inherit(lead)).toEqual(lead)
 })
