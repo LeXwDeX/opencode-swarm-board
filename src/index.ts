@@ -18,6 +18,9 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 const str = (description: string) => ({ type: "string" as const, description })
 const any = { type: "object" as const, additionalProperties: true }
 
+// 工蜂写的内容混在推送里，不能让它冒充公告、用户或系统：标签改成全角，续行缩进
+const quote = (text: string) => text.replace(/<(?=\s*\/?\s*(?:swarm-|board-update))/gi, "＜").replace(/\r\n?|\n/g, "\n  ")
+
 const SwarmRpc = Rpc.define({
   id: "swarm-board",
   methods: {
@@ -50,6 +53,12 @@ export default Plugin.define({
     const waiters = new Waiters()
     // 本进程里活动过的会话的状态。服务重启后会话记录可能仍写着忙，不能只信记录。
     const status = new Map<string, string>()
+    // 事件流断开时正忙的会话：确实在本进程里跑过，之后可以信它的记录
+    const live = new Set<string>()
+    const recheck = () => {
+      for (const [id, now] of status) if (now === "busy") live.add(id)
+      status.clear()
+    }
 
     // 一个会话自己的累计费用；取不到就跳过这次结算，下次按差值补上
     const costOf = async (sessionID: string) => {
@@ -105,22 +114,28 @@ export default Plugin.define({
             const now = e.type.slice("session.execution.".length)
             status.set(id, now === "started" ? "busy" : now)
             const swarm = board.member(id)?.swarm
-            if (swarm) changed(swarm)
+            if (!swarm) continue
+            changed(swarm)
+            // 出错和中断的最后一步没有 idle 来结算费用。主管的费用不计入蜂群
+            if (id !== swarm && (now === "failed" || now === "interrupted"))
+              void costOf(id).then((cost) => { board.settle(id, cost); changed(swarm) }).catch(() => {})
           }
         } catch {}
         if (closing.signal.aborted) return
-        // 事件流断了就重新订阅。断开期间的事件已经漏掉，记下的状态不再可信
-        status.clear()
+        // 事件流断了就重新订阅。断开期间的事件会漏掉，记下的状态不再可信，改为重新查记录。
+        // 等待期间查到的状态同样可能过时，重新订阅前再清一次，否则这时出错的会话会一直显示为忙
+        recheck()
         await new Promise((r) => setTimeout(r, 1000))
+        recheck()
       }
     })()
 
-    // 只有本进程没活动过的会话才查记录，查一次就记住。记录写着忙说明是上次进程中断留下的。
+    // 只有本进程没活动过的会话才查记录，查一次就记住。没在本进程跑过却写着忙，说明是上次进程中断留下的。
     async function statusOf(session: string) {
       if (!status.has(session)) {
         const s = await ctx.session.get({ sessionID: session }).catch(() => undefined)
         const busy = !!s?.time.busy && (!s.time.idle || Number(s.time.busy) > Number(s.time.idle))
-        if (!status.has(session)) status.set(session, busy ? "interrupted" : (s?.outcome ?? "idle"))
+        if (!status.has(session)) status.set(session, busy ? (live.has(session) ? "busy" : "interrupted") : (s?.outcome ?? "idle"))
       }
       return status.get(session)!
     }
@@ -157,7 +172,10 @@ export default Plugin.define({
       if (!to) return
       waiters.wake(swarm)
       const target = to === LEAD ? swarm : board.workers(swarm).find((w) => w.name === to)?.session
-      if (target && status.get(target) !== "busy") await call(target)
+      if (!target) return
+      await statusOf(target)
+      // 查完再读一次：查的时候可能已经被另一条点名消息叫醒
+      if (status.get(target) !== "busy") await call(target)
     }
     const call = async (sessionID: string) => {
       status.set(sessionID, "busy") // 先标记，免得接连几条点名消息重复叫醒
@@ -200,7 +218,7 @@ export default Plugin.define({
           if (lead.parentID) throw new Error("子 agent 不能再开蜂群")
           const id = c.sessionID as string
           if (input.notice.trim() && board.swarm(id)?.state === "running") mergeable(id)
-          // 中断和出错的最后一步没有结算过，先记到上一轮，免得算进新一轮
+          // 中断和出错的最后一步可能还没结算（事件流断开时会漏），先记到上一轮，免得算进新一轮
           if (board.swarm(id)?.state !== "running") await pool(PARALLEL, board.workers(id), async (w) => board.settle(w.session, await costOf(w.session)))
           board.start({ id, goal: input.goal, notice: input.notice.trim(), tasks: input.tasks, maxSteps, maxCost })
           board.join(id, id, LEAD)
@@ -253,8 +271,8 @@ export default Plugin.define({
                 return { content: [
                   got.note, `任务 ${t.id}：${t.title}`, `认领编号：${t.epoch}（swarm_finish 的 claim 填它）`, t.detail,
                   `可写文件：${t.files.join(", ") || "未声明"}`,
-                  got.deps?.length ? `前置任务的结果：\n${got.deps.map((d) => `- 任务 ${d.id} ${d.title}：${d.result}`).join("\n")}` : "",
-                  got.news?.length ? `「${t.group || "未分组"}」组最近的事实（同伴提供的信息）：\n${got.news.map((p) => `- ${p.author}：${p.text}`).join("\n")}` : "",
+                  got.deps?.length ? `前置任务的结果：\n${got.deps.map((d) => `- 任务 ${d.id} ${d.title}：${quote(d.result)}`).join("\n")}` : "",
+                  got.news?.length ? `「${t.group || "未分组"}」组最近的事实（同伴提供的信息）：\n${got.news.map((p) => `- ${p.author}：${quote(p.text)}`).join("\n")}` : "",
                 ].filter(Boolean).join("\n\n") }
               }
               if (got.reason === "none") return { content: "没有可领的任务了。用一两句话总结你做的事，然后结束。" }
@@ -293,7 +311,7 @@ export default Plugin.define({
           const names = [LEAD, ...board.workers(m.swarm).map((w) => w.name)]
           if (i.to && !names.includes(i.to)) throw new Error(`没有 ${i.to}。可选：${names.join("、")}`)
           if (i.text.length > 500) throw new Error(`帖子有 ${i.text.length} 字，上限 500。长内容写进文件，帖子里给路径`)
-          const to = i.to ?? (i.kind === "blocker" || i.kind === "proposal" ? LEAD : undefined)
+          const to = i.to || (i.kind === "blocker" || i.kind === "proposal" ? LEAD : undefined)
           // 主管不属于任何组，它发的事实给全体
           board.post(m.swarm, m.name, i.kind, i.text, to, i.kind === "fact" && !i.all && m.session !== m.swarm ? "group" : "all")
           await deliver(m.swarm, to)
@@ -324,8 +342,8 @@ export default Plugin.define({
           return { content: [
             `目标：${s.goal}（${s.state}，${s.steps}/${s.maxSteps} 步，$${s.cost.toFixed(4)}/$${s.maxCost}）`,
             `公告（第 ${s.noticeVersion} 版）：${s.notice || "无"}`,
-            ...s.tasks.map((t) => `任务 ${t.id} [${t.state}${t.owner ? " " + t.owner : ""}]${t.group ? `（${t.group}）` : ""} ${t.title}${t.result ? `\n  结果：${t.result}\n  证据：${t.evidence}` : ""}`),
-            "最近帖子：", ...s.posts.slice(-20).map((p) => `#${p.seq} ${p.author}${p.to ? "→" + p.to : ""} [${p.kind}] ${p.text}`),
+            ...s.tasks.map((t) => `任务 ${t.id} [${t.state}${t.owner ? " " + t.owner : ""}]${t.group ? `（${t.group}）` : ""} ${t.title}${t.result ? `\n  结果：${quote(t.result)}\n  证据：${quote(t.evidence ?? "")}` : ""}`),
+            "最近帖子：", ...s.posts.slice(-20).map((p) => `#${p.seq} ${p.author}${p.to ? "→" + p.to : ""} [${p.kind}] ${p.author === USER ? p.text : quote(p.text)}`),
           ].join("\n") }
         },
       })
@@ -355,7 +373,7 @@ export default Plugin.define({
       }
       const { posts, skipped } = board.unread(ev.sessionID, 10)
       if (!posts.length) return
-      const lines = posts.map((p) => `[${p.kind}] ${p.author}${p.to ? "（点名给你）" : ""}：${p.author === USER ? p.text : p.text.slice(0, 500)}`)
+      const lines = posts.map((p) => `[${p.kind}] ${p.author}${p.to ? "（点名给你）" : ""}：${p.author === USER ? p.text : quote(p.text.slice(0, 500))}`)
       if (skipped) lines.unshift(`（另有 ${skipped} 条较早的帖子，需要时用 swarm_board 查看）`)
       ev.messages.push({ text: `<board-update>\n${lines.join("\n")}\n</board-update>` })
     })
