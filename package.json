@@ -1,6 +1,8 @@
 {
   "name": "opencode-swarm-board",
   "version": "0.3.0",
+  "description": "带公告板和桌面端面板的 OpenCode v2 蜂群插件",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts", "./gui-experimental": "./gui/plugin.toml" },
